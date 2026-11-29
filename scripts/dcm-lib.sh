@@ -69,8 +69,8 @@ dcm_apply_snowflake_user() {
 }
 
 # Read the manifest target and export the Snowflake connection env vars.
-# Also writes project-name / manifest-account / manifest-role to $GITHUB_OUTPUT
-# so steps that need them (e.g. connection-test) can consume them.
+# Also writes project-name / project-slug / manifest-account / manifest-role to
+# $GITHUB_OUTPUT so steps that need them (e.g. connection-test) can consume them.
 #
 # Required env: TARGET
 # Optional env: SNOWFLAKE_USER (LOGIN_NAME; leave empty for workload identity)
@@ -100,6 +100,7 @@ dcm_read_manifest() {
 
   {
     echo "project-name=$project_name"
+    echo "project-slug=$project_slug"
     echo "manifest-account=$account"
     echo "manifest-role=$owner_role"
   } >> "$GITHUB_OUTPUT"

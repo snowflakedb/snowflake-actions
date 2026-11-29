@@ -265,6 +265,9 @@ Setting `plan-delta: "true"` runs [`snow dcm plan --delta`](https://docs.snowfla
 |--------|-------------|
 | `result` | `success` or `failure` |
 | `plan-file` | Path to `plan_result.json` |
+| `project-name` | `project_name` of the target in `manifest.yml` |
+| `project-slug` | `project-name` with every character other than letters, digits, `.`, `_` and `-` replaced by `_`, as used in artifact names and PR comment markers |
+| `artifact-name` | Name of the uploaded plan artifact, `dcm-plan-<target>-<project-slug>`. A later job reads the plan with `actions/download-artifact` and this name |
 
 ---
 

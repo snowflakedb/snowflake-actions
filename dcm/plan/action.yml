@@ -103,6 +103,15 @@ outputs:
   plan-file:
     description: "Path to plan_result.json"
     value: ${{ steps.plan.outputs.plan-file }}
+  project-name:
+    description: "project_name of the target in manifest.yml"
+    value: ${{ steps.manifest.outputs.project-name }}
+  project-slug:
+    description: "project-name with every character other than letters, digits, '.', '_' and '-' replaced by '_', as used in artifact names and PR comment markers"
+    value: ${{ steps.manifest.outputs.project-slug }}
+  artifact-name:
+    description: "Name of the uploaded plan artifact (dcm-plan-<target>-<project-slug>), for actions/download-artifact in a later job"
+    value: ${{ steps.plan.outputs.artifact-name }}
 
 runs:
   using: "composite"
@@ -115,6 +124,7 @@ runs:
         cli-artifact: ${{ inputs.cli-artifact }}
 
     - name: Set connection env vars
+      id: manifest
       shell: bash
       working-directory: ${{ inputs.project-path }}
       env:
@@ -139,6 +149,8 @@ runs:
       run: |
         . "$GITHUB_ACTION_PATH/../../scripts/dcm-lib.sh"
         dcm_apply_snowflake_user
+
+        echo "artifact-name=dcm-plan-${TARGET}-${DCM_PROJECT_SLUG}" >> "$GITHUB_OUTPUT"
 
         export GHA_SUMMARY_FILE="/tmp/dcm-plan-summary.md"
         : > "$GHA_SUMMARY_FILE"
