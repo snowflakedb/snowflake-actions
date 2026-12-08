@@ -6,10 +6,11 @@ GitHub Action that installs and configures the [Snowflake CLI](https://docs.snow
 
 The action installs the Snowflake CLI in your workflow and can configure authentication, so later steps can run `snow` commands against Snowflake.
 
-1. Installs `uv`, unless `snow` is already on `PATH` or `cli-artifact` points at a local wheel (those paths do not download `uv`).
-2. Installs the Snowflake CLI with `uv tool install --python 3.11` into an isolated tool environment. The `snow` command is available in later steps. A preinstalled `snow` is reused when `cli-version` is left empty.
-3. Copies your `config.toml` to `~/.snowflake/` if present (skipped if the file doesn't exist).
-4. With `use-oidc: true`, reads a GitHub OIDC token and sets the workload-identity environment variables the CLI expects.
+1. Reuses a `snow` that is already on `PATH` when `cli-version`, `custom-github-ref`, and `cli-artifact` are empty.
+2. Otherwise, on Linux and macOS, installs the Snowflake CLI with [Snowflake's managed installer](#snowflake-managed-install) when `cli-version` is empty or `3.29.0` or later. No Python or `uv` is needed for that path, and CLI auto-upgrade is turned off for the job.
+3. For everything else (`cli-version: latest`, a version before `3.29.0`, a PyPI specifier such as `3.16` or `3.16.*`, any Windows runner, or `custom-github-ref`), installs `uv` and then the Snowflake CLI with `uv tool install --python 3.11` into an isolated tool environment, as in earlier releases. `cli-artifact` uses the `uv` already on the runner and does not download it. The `snow` command is available in later steps.
+4. Copies your `config.toml` to `~/.snowflake/` if present (skipped if the file doesn't exist).
+5. With `use-oidc: true`, reads a GitHub OIDC token and sets the workload-identity environment variables the CLI expects.
 
 ## Example workflow
 
@@ -43,7 +44,7 @@ jobs:
 
 | Input | Default | Description |
 |-------|---------|-------------|
-| `cli-version` | (omitted) | CLI version to install (e.g. `3.20.0`). An omitted value is empty. Empty reuses a `snow` already on `PATH` and does not download. That reuse exports `SNOWFLAKE_CLI_AIR_GAPPED=true` for later steps, unless the variable is already set or an earlier step installed the CLI from the network. If `snow` is not on `PATH`, empty installs the latest release from PyPI. The string `latest` always installs from PyPI. |
+| `cli-version` | (omitted) | CLI version to install (e.g. `3.34.0`). An omitted value is empty. Empty reuses a `snow` already on `PATH` and does not download. That reuse exports `SNOWFLAKE_CLI_AIR_GAPPED=true` for later steps, unless the variable is already set or an earlier step installed the CLI from the network. If `snow` is not on `PATH`, empty installs the current stable release with Snowflake's managed installer on Linux and macOS, and the latest release from PyPI on Windows. A version from `3.29.0` uses the managed installer on Linux and macOS. Earlier versions, PyPI specifiers such as `3.16` or `3.16.*`, and every Windows install use PyPI. The string `latest` always installs from PyPI. |
 | `use-oidc` | `false` | Authenticate with a GitHub OIDC token. |
 | `oidc-token-name` | `SNOWFLAKE_TOKEN` | Env var the OIDC token is exported as. |
 | `oidc-audience` | (omitted) | `aud` claim for the OIDC token. An omitted value is empty. Empty uses `SNOWFLAKE_AUDIENCE` when that is already set. Otherwise the action requests `snowflakecomputing.com`, unless `SNOWFLAKE_CLI_AIR_GAPPED` is true, in which case `oidc-audience` or `SNOWFLAKE_AUDIENCE` must be set. |
@@ -57,9 +58,19 @@ jobs:
 - `custom-github-ref` installs from [`snowflake-cli`](https://github.com/snowflakedb/snowflake-cli) instead of PyPI, and requires action `v2+`.
 - `default-config-file-path` is skipped if the file is absent.
 
+## Snowflake-managed install
+
+On Linux and macOS, an empty `cli-version` (when `snow` is not already on `PATH`) or a `cli-version` from `3.29.0` runs Snowflake's managed installer (`install.sh --version <cli-version> --no-auto-upgrade`) from `sfc-repo.snowflakecomputing.com`. The installer verifies the signed release manifest and the package checksum, and exposes `snow` from `~/.local/share/snowflake-cli/bin`. The runner needs `curl`, `openssl`, and `tar`. It does not need Python, `uv`, or `pip`.
+
+- **Auto-upgrade is off.** The action passes `--no-auto-upgrade` to the installer and sets `SNOWFLAKE_CLI_AUTO_UPGRADE=false` for later steps, so the installed version is the one that runs for the whole job, even if your `config.toml` enables auto-upgrade. With a pinned `cli-version` the variable is always `false`. With an empty `cli-version` you can set `SNOWFLAKE_CLI_AUTO_UPGRADE` yourself in the job environment to override it.
+- **The version is checked.** The job fails if the installed version differs from the one requested, rather than run a version nobody asked for.
+- **Existing pins keep working.** A version before `3.29.0`, and PyPI specifiers such as `3.16` or `3.16.*`, install from PyPI exactly as before. Windows runners always install from PyPI, because the installer supports only Linux and macOS.
+- **Override variables are ignored.** `SNOWFLAKE_CLI_MANAGED_REPO`, `SNOWFLAKE_CLI_MANAGED_MANIFEST_PUBKEY_FILE`, `SNOWFLAKE_CLI_VERSION`, `SNOWFLAKE_CLI_MANAGED_HOME`, and `CURL_HOME` are cleared for the install, so they cannot redirect it.
+- **Persistent runners** reuse a managed version that is already installed.
+
 ## Air-gapped runners and AWS ISO
 
-GitHub-hosted runners are unchanged: the action downloads `uv` and installs the CLI from PyPI.
+GitHub-hosted runners are unchanged: the action installs the CLI with Snowflake's managed installer or, where listed above, with `uv` from PyPI. A runner needs a route to `sfc-repo.snowflakecomputing.com` for the managed install.
 
 On a runner with no route to `pypi.org`, `github.com`, or `sfc-repo.snowflakecomputing.com`:
 
@@ -158,7 +169,7 @@ Use this only when [OIDC](#oidc-recommended) isn't available. You can either:
 
 Creating the lockfile stops `@v3` from tracking. The command rewrites `@v3` to the release it resolved, for example `@v3.3.2`, and records that commit. Later runs use the recorded commit, including actions this action calls, even after `@v3` moves. A newer 3.x.x release is used only when the lockfile is updated. If Dependabot manages GitHub Actions in your repository, it opens one pull request that bumps the version and updates the lockfile. Otherwise, change the `uses:` line and run `gh actions-lock` again.
 
-The lockfile pins this action. It does not pin the Snowflake CLI installed from PyPI. An empty `cli-version`, or `latest`, still installs the current CLI on each run.
+The lockfile pins this action. It does not pin the Snowflake CLI. An empty `cli-version`, or `latest`, still installs the current CLI on each run.
 
 > [!NOTE]
 > An allowlist entry for `snowflakedb/snowflake-actions@v3` does not match a locked workflow. GitHub checks the locked commit, not the tag. A tag entry cannot match that commit: the tag can move, and its history includes every earlier 3.x release. Allow `snowflakedb/snowflake-actions@*` or the full commit SHA. `@*` allows every ref in this repository, including a future major. An allowlist cannot say "only 3.x commits."

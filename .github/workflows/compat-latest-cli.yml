@@ -41,7 +41,8 @@ jobs:
 
       - name: Install Snowflake CLI via this action (latest release)
         uses: ./
-        # cli-version omitted → action installs the latest release from PyPI.
+        # cli-version omitted → the current stable release: Snowflake's managed
+        # installer on Linux and macOS, PyPI on Windows.
 
       - name: Assert the action did not leak UV_PYTHON
         shell: bash
@@ -54,6 +55,16 @@ jobs:
             echo "::error::UV_PYTHON leaked into the job env: '$UV_PYTHON'"
             exit 1
           fi
+
+      - name: Assert the managed install is used and auto-upgrade is off (Linux, macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -e
+          test -L "$HOME/.local/share/snowflake-cli/bin/snow"
+          stable="$(curl -fsSL https://sfc-repo.snowflakecomputing.com/snowflake-cli/stable_version.txt | tr -d '[:space:]')"
+          test "$(cat "$HOME/.local/share/snowflake-cli/.current")" = "$stable"
+          test "$SNOWFLAKE_CLI_AUTO_UPGRADE" = "false"
 
       - name: Smoke-test installed CLI
         shell: bash

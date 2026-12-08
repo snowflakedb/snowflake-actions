@@ -1,0 +1,155 @@
+name: Test — Snowflake-managed CLI install
+
+# Covers the Snowflake-managed install path (install.sh) and its PyPI fallback.
+# The unit tests run offline against fakes; the install jobs hit the real
+# installer and PyPI. None of them need secrets.
+
+on:
+  pull_request:
+    paths:
+      - "scripts/**"
+      - "action.yml"
+      - "snowflake-cli/**"
+      - "tests/managed-cli-install.test.sh"
+      - ".github/workflows/test-managed-cli.yml"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/**"
+      - "action.yml"
+      - "snowflake-cli/**"
+      - "tests/managed-cli-install.test.sh"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Oldest Snowflake CLI release with a managed build.
+  MANAGED_PIN: "3.29.0"
+  # Newest release below the managed range: installs from PyPI.
+  PYPI_PIN: "3.28.0"
+
+jobs:
+  unit-tests:
+    name: Unit tests (offline)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: bash tests/managed-cli-install.test.sh
+
+  install-managed-pin:
+    name: Managed pin on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install a pinned managed CLI
+        id: setup
+        uses: ./
+        with:
+          cli-version: ${{ env.MANAGED_PIN }}
+
+      - name: Assert the pinned managed install
+        shell: bash
+        env:
+          REPORTED_VERSION: ${{ steps.setup.outputs.snowflake-cli-version }}
+        run: |
+          set -e
+          installed="$(snow --version)"
+          echo "Installed: ${installed}"
+          echo "${installed}" | grep -qF "${MANAGED_PIN}"
+          test "$(readlink "$HOME/.local/share/snowflake-cli/bin/snow")" = "$HOME/.local/share/snowflake-cli/${MANAGED_PIN}/snow"
+          test "$(cat "$HOME/.local/share/snowflake-cli/.current")" = "${MANAGED_PIN}"
+          test "$(command -v snow)" = "$HOME/.local/share/snowflake-cli/bin/snow"
+          test "$SNOWFLAKE_CLI_AUTO_UPGRADE" = "false"
+          echo "${REPORTED_VERSION}" | grep -qF "${MANAGED_PIN}"
+
+      - name: Assert the CLI was not installed through uv
+        shell: bash
+        run: |
+          set -e
+          test ! -d "$HOME/.local/share/uv/tools/snowflake-cli"
+
+  install-managed-leaf:
+    name: Managed pin via the leaf action
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./snowflake-cli
+        with:
+          cli-version: ${{ env.MANAGED_PIN }}
+      - shell: bash
+        run: |
+          set -e
+          snow --version | grep -qF "${MANAGED_PIN}"
+          test "$SNOWFLAKE_CLI_AUTO_UPGRADE" = "false"
+
+  install-pypi-fallback:
+    name: PyPI fallback on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install a pin below the managed range
+        uses: ./
+        with:
+          cli-version: ${{ env.PYPI_PIN }}
+
+      - name: Assert the PyPI install
+        shell: bash
+        run: |
+          set -e
+          installed="$(snow --version)"
+          echo "Installed: ${installed}"
+          echo "${installed}" | grep -qF "${PYPI_PIN}"
+          test ! -e "$HOME/.local/share/snowflake-cli/.current"
+
+  # Contract test for the published install.sh pinning flags (--version,
+  # --no-auto-upgrade; first published with Snowflake CLI 3.34.0) that the
+  # action depends on.
+  #
+  # An installer without these flags ignores --version and installs the current
+  # stable release, so it is detected from the script text and never run.
+  # Otherwise the job runs a real pinned install of a non-stable release. The
+  # pin must differ from stable for an ignored --version to be noticed.
+  installer-pinning:
+    name: Published installer honors pinning
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pin a non-stable release with the published install.sh
+        shell: bash
+        run: |
+          set -eu
+          REPO="https://sfc-repo.snowflakecomputing.com/snowflake-cli"
+          WORK_DIR="$(mktemp -d)"
+          trap 'rm -rf "$WORK_DIR"' EXIT
+          curl -q -fsSL "${REPO}/install.sh" -o "${WORK_DIR}/install-snowflake-cli.sh"
+          if ! grep -q -- '--no-auto-upgrade' "${WORK_DIR}/install-snowflake-cli.sh"; then
+            echo "::error::sfc-repo serves an install.sh without --version/--no-auto-upgrade; managed pins in the action will fail."
+            exit 1
+          fi
+          STABLE="$(curl -q -fsSL "${REPO}/stable_version.txt" | tr -d '[:space:]')"
+          test "$STABLE" != "$MANAGED_PIN" || { echo "::error::MANAGED_PIN must not be the stable release (${STABLE})"; exit 1; }
+          NON_INTERACTIVE=1 SKIP_PATH_PROMPT=1 \
+            sh "${WORK_DIR}/install-snowflake-cli.sh" --version "$MANAGED_PIN" --no-auto-upgrade
+          test "$(tr -d '[:space:]' < "$HOME/.local/share/snowflake-cli/.current")" = "$MANAGED_PIN"
+          "$HOME/.local/share/snowflake-cli/bin/snow" --version | grep -qF "$MANAGED_PIN"
+          grep -qx 'auto_upgrade = false' "$HOME/.config/snowflake/config.toml"
+          echo "Published install.sh pins ${MANAGED_PIN} (stable is ${STABLE}) and disables auto-upgrade."
