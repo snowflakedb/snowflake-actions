@@ -48,3 +48,27 @@ resolve_cli_install_source() {
 
     echo pypi
 }
+
+# validate_cli_version <cli-version>
+#
+# Accepts empty, "latest", an exact version (3.34.0, 3.34.0rc1, 3.34.0-rc1), or
+# a PyPI wildcard (3.16.*). Anything else is rejected before it reaches an
+# installer. The suffix is an optional leading identifier followed by strictly
+# delimited segments, so the pattern cannot backtrack exponentially.
+validate_cli_version() {
+    local version="${1:-}"
+    if [ -z "$version" ] || [ "$version" = latest ]; then
+        return 0
+    fi
+    if printf '%s' "$version" | grep -qxE '[0-9]+(\.[0-9]+)*\.\*|[0-9]+(\.[0-9]+)+([A-Za-z][A-Za-z0-9]*)?([.-][A-Za-z0-9]+)*'; then
+        return 0
+    fi
+    echo "::error::Invalid cli-version '${version}'. Use an exact version such as 3.34.0, a PyPI wildcard such as 3.16.*, or 'latest'."
+    return 1
+}
+
+# is_exact_cli_version <value>  -> succeeds for 3.35.0 or 3.35.0-rc1.
+# Used to check what stable_version.txt returned.
+is_exact_cli_version() {
+    printf '%s' "${1:-}" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+)?'
+}

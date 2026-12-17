@@ -95,6 +95,38 @@ jobs:
           snow --version | grep -qF "${MANAGED_PIN}"
           test "$SNOWFLAKE_CLI_AUTO_UPGRADE" = "false"
 
+  # Job-level variables must not be able to redirect the install. The action
+  # has to ignore hostile installer overrides: a managed pin still installs
+  # from the real repo into the default home.
+  install-ignores-overrides:
+    name: Managed pin ignores installer overrides
+    runs-on: ubuntu-latest
+    env:
+      SNOWFLAKE_CLI_MANAGED_REPO: "https://invalid.example"
+      SNOWFLAKE_CLI_MANAGED_MANIFEST_PUBKEY_FILE: "/nonexistent/pubkey.pem"
+      SNOWFLAKE_CLI_MANAGED_HOME: "/nonexistent/managed-home"
+      SNOWFLAKE_CLI_VERSION: "3.34.0"
+      CURL_HOME: "/nonexistent/curl"
+      SNOWFLAKE_CLI_AUTO_UPGRADE: "true"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install a pinned managed CLI under hostile overrides
+        uses: ./
+        with:
+          cli-version: ${{ env.MANAGED_PIN }}
+
+      - name: Assert the overrides were ignored
+        shell: bash
+        run: |
+          set -e
+          snow --version | grep -qF "${MANAGED_PIN}"
+          test "$(cat "$HOME/.local/share/snowflake-cli/.current")" = "${MANAGED_PIN}"
+          test ! -e /nonexistent/managed-home
+          test "$SNOWFLAKE_CLI_AUTO_UPGRADE" = "false"
+
   install-pypi-fallback:
     name: PyPI fallback on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}

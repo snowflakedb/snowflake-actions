@@ -28,6 +28,7 @@ CLI_VERSION="${CLI_VERSION:-}"
 CUSTOM_GITHUB_REF="${CUSTOM_GITHUB_REF:-}"
 CLI_ARTIFACT="${CLI_ARTIFACT:-}"
 
+validate_cli_version "$CLI_VERSION" || exit 1
 if [ -n "$CLI_VERSION" ] && [ -n "$CUSTOM_GITHUB_REF" ]; then
     echo "::error::You cannot set BOTH cli-version and custom-github-ref"
     exit 1

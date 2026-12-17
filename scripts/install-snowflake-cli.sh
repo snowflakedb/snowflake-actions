@@ -51,6 +51,7 @@ CLI_VERSION="${CLI_VERSION:-}"
 CUSTOM_GITHUB_REF="${CUSTOM_GITHUB_REF:-}"
 CLI_ARTIFACT="${CLI_ARTIFACT:-}"
 
+validate_cli_version "$CLI_VERSION" || exit 1
 if [ -n "$CLI_VERSION" ] && [ -n "$CUSTOM_GITHUB_REF" ]; then
     echo "::error::You cannot set BOTH cli-version and custom-github-ref"
     exit 1
@@ -103,8 +104,8 @@ install_managed_cli() {
 
     if [ -z "$requested" ]; then
         version="$(curl -q -fsSL "${repo}/stable_version.txt" | tr -d '[:space:]')"
-        if [ -z "$version" ]; then
-            echo "::error::Could not read the current stable Snowflake CLI version from ${repo}/stable_version.txt"
+        if ! is_exact_cli_version "$version"; then
+            echo "::error::${repo}/stable_version.txt did not return a valid Snowflake CLI version: '${version:0:80}'"
             exit 1
         fi
     else
@@ -143,7 +144,9 @@ install_managed_cli() {
     if [ -n "${GITHUB_ENV:-}" ]; then
         if [ -n "$requested" ]; then
             echo "SNOWFLAKE_CLI_AUTO_UPGRADE=false" >> "$GITHUB_ENV"
-        elif [ -z "${SNOWFLAKE_CLI_AUTO_UPGRADE:-}" ]; then
+        elif [ -z "$(printf '%s' "${SNOWFLAKE_CLI_AUTO_UPGRADE:-}" | tr -d '[:space:]')" ]; then
+            # Unset, empty, or whitespace-only: the CLI would fall back to
+            # config.toml, which could leave auto-upgrade enabled.
             echo "SNOWFLAKE_CLI_AUTO_UPGRADE=false" >> "$GITHUB_ENV"
         fi
     fi

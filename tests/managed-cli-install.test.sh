@@ -244,3 +244,55 @@ GITHUB_ENV="$TEST_ROOT/gh.env" GITHUB_PATH="$TEST_ROOT/gh.path" GITHUB_OUTPUT="$
 grep -q "ARGS version=${STABLE_VERSION}" "$INSTALLER_LOG" || fail "ensure: did not install the stable managed release"
 [ ! -s "$UV_LOG" ] || fail "ensure: managed install called uv"
 echo "PASS: ensure-snowflake-cli reuses a managed install or installs the stable managed release"
+
+# --- cli-version validation ---
+for bad in '3.16.0; echo pwned' '$(id)' 'v3.16.0' '3..0' '3.16.0 ' '--index-url=x' '3'; do
+    reset_state
+    set +e
+    CLI_VERSION="$bad" run_plan >"$TEST_ROOT/bad.out" 2>&1
+    plan_rc=$?
+    CLI_VERSION="$bad" run_install >>"$TEST_ROOT/bad.out" 2>&1
+    install_rc=$?
+    set -e
+    [ "$plan_rc" -ne 0 ] || fail "validate: plan accepted cli-version='${bad}'"
+    [ "$install_rc" -ne 0 ] || fail "validate: install accepted cli-version='${bad}'"
+    grep -q 'Invalid cli-version' "$TEST_ROOT/bad.out" || fail "validate: no clear error for cli-version='${bad}'"
+    [ ! -s "$CURL_LOG" ] && [ ! -s "$UV_LOG" ] || fail "validate: cli-version='${bad}' reached an installer"
+done
+for good in '' latest 3.34.0 3.34.0rc1 3.34.0-rc1 3.34.0-rc.1 3.34.0.post1 3.34.0a1.dev2 3.34.0.1 3.16 '3.16.*'; do
+    reset_state
+    CLI_VERSION="$good" run_plan || fail "validate: plan rejected cli-version='${good}'"
+done
+echo "PASS: cli-version is validated before it reaches an installer"
+
+# Malformed input must not backtrack exponentially.
+reset_state
+started="$(date +%s)"
+for letters in 26 40 5000; do
+    CLI_VERSION="3.34.0$(head -c "$letters" /dev/zero | tr '\0' a)!" run_plan >/dev/null 2>&1 && fail "validate: long malformed input accepted"
+done
+[ "$(( $(date +%s) - started ))" -lt 5 ] || fail "validate: malformed input validation is not linear time"
+echo "PASS: malformed cli-version is rejected quickly"
+
+# --- stable_version.txt must be an exact version ---
+for raw in '<html>Not Found</html>' '3.35.*' '3.35' 'latest' '3.35.0 3.36.0'; do
+    reset_state
+    set +e
+    FAKE_STABLE="$raw" run_install >"$TEST_ROOT/stable.out" 2>&1
+    stable_rc=$?
+    set -e
+    [ "$stable_rc" -ne 0 ] || fail "stable: accepted stable_version.txt='${raw}'"
+    grep -q 'did not return a valid Snowflake CLI version' "$TEST_ROOT/stable.out" \
+        || fail "stable: no clear error for '${raw}' ($(cat "$TEST_ROOT/stable.out"))"
+    [ ! -s "$INSTALLER_LOG" ] || fail "stable: ran install.sh for stable_version.txt='${raw}'"
+done
+echo "PASS: a malformed stable_version.txt fails before install.sh runs"
+
+# --- whitespace-only SNOWFLAKE_CLI_AUTO_UPGRADE counts as unset ---
+for blank in '' '   '; do
+    reset_state
+    SNOWFLAKE_CLI_AUTO_UPGRADE="$blank" run_install >/dev/null
+    grep -qx 'SNOWFLAKE_CLI_AUTO_UPGRADE=false' "$TEST_ROOT/gh.env" \
+        || fail "auto-upgrade: blank override '${blank}' was not treated as unset"
+done
+echo "PASS: an empty or whitespace-only SNOWFLAKE_CLI_AUTO_UPGRADE is treated as unset"

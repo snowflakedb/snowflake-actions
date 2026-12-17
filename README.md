@@ -54,6 +54,7 @@ jobs:
 | `cortex-binary` | none | Local Cortex Code executable. Skips the release-archive download. The download is also skipped when `cortex` is already on `PATH`. A pinned `cortex-version` fails in both cases. |
 
 - `cli-version`, `custom-github-ref`, and `cli-artifact` are mutually exclusive.
+- `cli-version` must be empty, `latest`, an exact version such as `3.34.0`, or a PyPI wildcard such as `3.16.*`. Any other value fails before an installer runs.
 - `use-oidc` needs CLI `3.11+` and `id-token: write`.
 - `custom-github-ref` installs from [`snowflake-cli`](https://github.com/snowflakedb/snowflake-cli) instead of PyPI, and requires action `v2+`.
 - `default-config-file-path` is skipped if the file is absent.
@@ -67,6 +68,7 @@ On Linux and macOS, an empty `cli-version` (when `snow` is not already on `PATH`
 - **Existing pins keep working.** A version before `3.29.0`, and PyPI specifiers such as `3.16` or `3.16.*`, install from PyPI exactly as before. Windows runners always install from PyPI, because the installer supports only Linux and macOS.
 - **Override variables are ignored.** `SNOWFLAKE_CLI_MANAGED_REPO`, `SNOWFLAKE_CLI_MANAGED_MANIFEST_PUBKEY_FILE`, `SNOWFLAKE_CLI_VERSION`, `SNOWFLAKE_CLI_MANAGED_HOME`, and `CURL_HOME` are cleared for the install, so they cannot redirect it.
 - **Persistent runners** reuse a managed version that is already installed.
+- **The stable version is checked.** With an empty `cli-version`, the job fails if `stable_version.txt` does not return an exact version.
 
 ## Air-gapped runners and AWS ISO
 
