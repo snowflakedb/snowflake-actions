@@ -20,8 +20,9 @@
 # Offline / air-gapped runners:
 #   - If `snow` is already on PATH and the caller did not set CLI_VERSION,
 #     CUSTOM_GITHUB_REF, or CLI_ARTIFACT, this script does nothing.
-#   - CLI_VERSION=latest still installs from PyPI, even when snow is present.
-#     A pin that is already installed by the managed installer is reused.
+#   - CLI_VERSION=latest still installs the current stable release (managed
+#     on Linux and macOS, PyPI on Windows), even when snow is present.
+#     A version that is already installed by the managed installer is reused.
 #   - CLI_ARTIFACT installs that wheel, sdist, or directory of wheels with
 #     `uv tool install --offline`. Dependency wheels must sit next to the
 #     artifact (or inside the directory) so `--find-links` can resolve them.
@@ -33,9 +34,15 @@
 # PyPI installs pass --no-build (wheels only). A git ref is a source
 # checkout, so that path does not.
 #
+# PyPI installs also ignore uv/pip settings: UV_* and PIP_* variables are
+# removed from uv's environment, and uv runs with --no-config --no-cache and an
+# explicit pypi.org index. A variable or config file in the job cannot redirect
+# resolution of the snowflake-cli package. The git-ref and cli-artifact installs
+# are not affected.
+#
 # Env:
 #   CLI_VERSION         Snowflake CLI version (e.g. "3.34.0"), "latest", or empty.
-#                       Empty is the current stable managed release.
+#                       Empty and "latest" are the current stable release.
 #   CUSTOM_GITHUB_REF   Branch/tag/commit to install from source instead of PyPI.
 #   CLI_ARTIFACT        Local wheel, sdist, or directory of wheels. Offline.
 
@@ -79,11 +86,32 @@ publish_path() {
     fi
 }
 
+PYPI_INDEX="https://pypi.org/simple"
+
+# uv tool install for a PyPI package, resolved only from pypi.org: UV_*/PIP_*
+# variables are removed and user/project uv config is ignored.
+uv_tool_install_from_pypi() {
+    local name
+    local -a unset_args=()
+    for name in $(compgen -v); do
+        case "$name" in
+            UV_* | PIP_*) unset_args+=(-u "$name") ;;
+        esac
+    done
+    env ${unset_args[@]+"${unset_args[@]}"} \
+        uv tool install --no-cache --no-config --default-index "$PYPI_INDEX" \
+        --no-build --python 3.11 "$@"
+}
+
 # Install the Snowflake-managed standalone CLI with Snowflake's install.sh.
 install_managed_cli() {
     local repo="$SNOWFLAKE_CLI_MANAGED_REPO_URL"
     local home_dir="$SNOWFLAKE_CLI_MANAGED_HOME_DIR"
     local requested="$CLI_VERSION"
+    # latest is the current stable release, the same as an unpinned install.
+    if [ "$requested" = latest ]; then
+        requested=""
+    fi
     local version tmp installed tool
 
     for tool in curl openssl tar; do
@@ -196,10 +224,10 @@ elif [ -n "$CUSTOM_GITHUB_REF" ]; then
     uv tool install --python 3.11 "git+https://github.com/snowflakedb/snowflake-cli.git@${CUSTOM_GITHUB_REF}"
 elif [ -n "$CLI_VERSION" ] && [ "$CLI_VERSION" != "latest" ]; then
     echo "Installing Snowflake CLI ${CLI_VERSION}"
-    uv tool install --no-build --python 3.11 "snowflake-cli==${CLI_VERSION}"
+    uv_tool_install_from_pypi "snowflake-cli==${CLI_VERSION}"
 else
     echo "Installing latest Snowflake CLI release"
-    uv tool install --no-build --python 3.11 snowflake-cli
+    uv_tool_install_from_pypi snowflake-cli
 fi
 
 if [ -z "$CLI_ARTIFACT" ]; then

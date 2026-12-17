@@ -127,6 +127,55 @@ jobs:
           test ! -e /nonexistent/managed-home
           test "$SNOWFLAKE_CLI_AUTO_UPGRADE" = "false"
 
+  # latest is the current stable managed release, and unlike an empty
+  # cli-version it installs even when snow is already on PATH.
+  install-latest-managed:
+    name: latest installs the stable managed release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install latest
+        uses: ./
+        with:
+          cli-version: latest
+
+      - name: Assert the stable managed release is installed
+        shell: bash
+        run: |
+          set -e
+          stable="$(curl -q -fsSL https://sfc-repo.snowflakecomputing.com/snowflake-cli/stable_version.txt | tr -d '[:space:]')"
+          snow --version | grep -qF "${stable}"
+          test "$(cat "$HOME/.local/share/snowflake-cli/.current")" = "${stable}"
+          test "$SNOWFLAKE_CLI_AUTO_UPGRADE" = "false"
+          test ! -d "$HOME/.local/share/uv/tools/snowflake-cli"
+
+  # A package index or config set in the job must not redirect the PyPI install.
+  install-pypi-ignores-uv-settings:
+    name: PyPI pin ignores uv index overrides
+    runs-on: ubuntu-latest
+    env:
+      UV_DEFAULT_INDEX: "https://invalid.example/simple"
+      UV_INDEX_URL: "https://invalid.example/simple"
+      UV_EXTRA_INDEX_URL: "https://invalid.example/simple"
+      PIP_INDEX_URL: "https://invalid.example/simple"
+      UV_INSECURE_HOST: "pypi.org"
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install a pin below the managed range
+        uses: ./
+        with:
+          cli-version: ${{ env.PYPI_PIN }}
+
+      - name: Assert the overrides were ignored
+        shell: bash
+        run: snow --version | grep -qF "${PYPI_PIN}"
+
   install-pypi-fallback:
     name: PyPI fallback on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}

@@ -29,8 +29,11 @@ inputs:
       from PyPI on Windows. A version from 3.29.0 uses the managed installer
       on Linux and macOS. Earlier versions, PyPI specifiers such as 3.16 or
       3.16.*, and all Windows installs use PyPI. The string latest always
-      installs from PyPI. The managed installer turns CLI auto-upgrade off for
-      the job and fails if the installed version differs from the one requested.
+      installs the current stable release, even when snow is already on PATH
+      (managed installer on Linux and macOS, PyPI on Windows). The managed
+      installer turns CLI auto-upgrade off for the job and fails if the
+      installed version differs from the one requested. PyPI installs ignore
+      UV_* and PIP_* settings and resolve only from pypi.org.
     required: false
 
   default-config-file-path:

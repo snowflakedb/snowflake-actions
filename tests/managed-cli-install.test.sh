@@ -83,17 +83,18 @@ export CURL_LOG="$TEST_ROOT/curl.log" INSTALLER_LOG="$TEST_ROOT/installer.log"
 # Fake uv: records its arguments and drops a snow into ~/.local/bin.
 cat > "$TEST_ROOT/bin/uv" << 'EOF_UV'
 #!/bin/sh
-printf '%s\n' "$*" >> "$UV_LOG"
+printf '%s\n' "$*" >> "$FAKE_UV_LOG"
+env | grep -E '^(UV|PIP)_' | sed 's/^/ENV /' >> "$FAKE_UV_ENV_LOG" || true
 mkdir -p "$HOME/.local/bin"
 printf '#!/bin/sh\necho "snow from-uv"\n' > "$HOME/.local/bin/snow"
 chmod +x "$HOME/.local/bin/snow"
 EOF_UV
 chmod +x "$TEST_ROOT/bin/uv"
-export UV_LOG="$TEST_ROOT/uv.log"
+export FAKE_UV_LOG="$TEST_ROOT/uv.log" FAKE_UV_ENV_LOG="$TEST_ROOT/uv-env.log"
 
 reset_state() {
     rm -rf "$HOME/.local"
-    : > "$CURL_LOG"; : > "$INSTALLER_LOG"; : > "$UV_LOG"
+    : > "$CURL_LOG"; : > "$INSTALLER_LOG"; : > "$FAKE_UV_LOG"; : > "$FAKE_UV_ENV_LOG"
     : > "$TEST_ROOT/gh.env"; : > "$TEST_ROOT/gh.path"; : > "$TEST_ROOT/gh.out"
     export FAKE_INSTALLER="$TEST_ROOT/installer-honors-version.sh"
 }
@@ -129,7 +130,7 @@ check_plan "3.28.0"     pypi    false
 check_plan "3.20.0"     pypi    false
 check_plan "3.16"       pypi    false
 check_plan "3.16.*"     pypi    false
-check_plan "latest"     pypi    false
+check_plan "latest"     managed true
 echo "PASS: plan picks the managed installer for empty and 3.29.0+ pins, PyPI for everything else"
 
 # Windows has no install.sh: everything goes through uv.
@@ -164,7 +165,7 @@ grep -qx "ARGS version=3.29.0 no_auto_upgrade=1 non_interactive=1 skip_path=1 ho
 grep -q 'invalid.example' "$CURL_LOG" && fail "install: override variable redirected curl"
 grep -qx "${REPO_URL}/install.sh" "$CURL_LOG" || fail "install: install.sh was not fetched from sfc-repo"
 grep -q 'stable_version' "$CURL_LOG" && fail "install: a pin must not read stable_version.txt"
-[ ! -s "$UV_LOG" ] || fail "install: managed path called uv"
+[ ! -s "$FAKE_UV_LOG" ] || fail "install: managed path called uv"
 grep -qx 'SNOWFLAKE_CLI_AUTO_UPGRADE=false' "$TEST_ROOT/gh.env" || fail "install: pinned install did not disable auto-upgrade"
 grep -qx 'SF_CICD_CLI_SOURCE=network' "$TEST_ROOT/gh.env" || fail "install: managed install not recorded as network"
 grep -qx "${MANAGED_HOME}/bin" "$TEST_ROOT/gh.path" || fail "install: managed bin dir not published to GITHUB_PATH"
@@ -213,7 +214,8 @@ echo "PASS: an already-installed managed version is reused"
 # --- install: PyPI fallback ---
 reset_state
 CLI_VERSION=3.28.0 run_install >/dev/null || fail "install: PyPI fallback should succeed"
-grep -q 'tool install --no-build --python 3.11 snowflake-cli==3.28.0' "$UV_LOG" || fail "install: 3.28.0 did not use uv"
+grep -q 'tool install --no-cache --no-config --default-index https://pypi.org/simple --no-build --python 3.11 snowflake-cli==3.28.0' "$FAKE_UV_LOG" \
+    || fail "install: 3.28.0 did not use uv against pypi.org only ($(cat "$FAKE_UV_LOG"))"
 [ ! -s "$CURL_LOG" ] || fail "install: PyPI fallback called curl"
 [ ! -s "$INSTALLER_LOG" ] || fail "install: PyPI fallback ran install.sh"
 grep -q 'SNOWFLAKE_CLI_AUTO_UPGRADE' "$TEST_ROOT/gh.env" && fail "install: PyPI fallback changed SNOWFLAKE_CLI_AUTO_UPGRADE"
@@ -221,7 +223,7 @@ echo "PASS: a pin below 3.29.0 installs from PyPI exactly as before"
 
 reset_state
 CLI_VERSION='3.16.*' run_install >/dev/null
-grep -qF 'snowflake-cli==3.16.*' "$UV_LOG" || fail "install: PyPI specifier did not use uv"
+grep -qF 'snowflake-cli==3.16.*' "$FAKE_UV_LOG" || fail "install: PyPI specifier did not use uv"
 echo "PASS: a PyPI specifier installs from PyPI"
 
 # --- output version finds a managed install that is not on PATH ---
@@ -242,7 +244,7 @@ reset_state
 GITHUB_ENV="$TEST_ROOT/gh.env" GITHUB_PATH="$TEST_ROOT/gh.path" GITHUB_OUTPUT="$TEST_ROOT/gh.out" \
     bash "$REPO_ROOT/scripts/ensure-snowflake-cli.sh" >/dev/null
 grep -q "ARGS version=${STABLE_VERSION}" "$INSTALLER_LOG" || fail "ensure: did not install the stable managed release"
-[ ! -s "$UV_LOG" ] || fail "ensure: managed install called uv"
+[ ! -s "$FAKE_UV_LOG" ] || fail "ensure: managed install called uv"
 echo "PASS: ensure-snowflake-cli reuses a managed install or installs the stable managed release"
 
 # --- cli-version validation ---
@@ -257,7 +259,7 @@ for bad in '3.16.0; echo pwned' '$(id)' 'v3.16.0' '3..0' '3.16.0 ' '--index-url=
     [ "$plan_rc" -ne 0 ] || fail "validate: plan accepted cli-version='${bad}'"
     [ "$install_rc" -ne 0 ] || fail "validate: install accepted cli-version='${bad}'"
     grep -q 'Invalid cli-version' "$TEST_ROOT/bad.out" || fail "validate: no clear error for cli-version='${bad}'"
-    [ ! -s "$CURL_LOG" ] && [ ! -s "$UV_LOG" ] || fail "validate: cli-version='${bad}' reached an installer"
+    [ ! -s "$CURL_LOG" ] && [ ! -s "$FAKE_UV_LOG" ] || fail "validate: cli-version='${bad}' reached an installer"
 done
 for good in '' latest 3.34.0 3.34.0rc1 3.34.0-rc1 3.34.0-rc.1 3.34.0.post1 3.34.0a1.dev2 3.34.0.1 3.16 '3.16.*'; do
     reset_state
@@ -296,3 +298,58 @@ for blank in '' '   '; do
         || fail "auto-upgrade: blank override '${blank}' was not treated as unset"
 done
 echo "PASS: an empty or whitespace-only SNOWFLAKE_CLI_AUTO_UPGRADE is treated as unset"
+
+# --- latest is the current stable managed release ---
+reset_state
+CLI_VERSION=latest run_install >/dev/null || fail "latest: install should succeed"
+grep -qx "${REPO_URL}/stable_version.txt" "$CURL_LOG" || fail "latest: stable_version.txt was not read"
+grep -q "ARGS version=${STABLE_VERSION} no_auto_upgrade=1" "$INSTALLER_LOG" || fail "latest: stable version was not installed with install.sh"
+[ ! -s "$FAKE_UV_LOG" ] || fail "latest: managed path called uv"
+grep -qx 'SNOWFLAKE_CLI_AUTO_UPGRADE=false' "$TEST_ROOT/gh.env" || fail "latest: auto-upgrade not defaulted off"
+echo "PASS: latest installs the current stable managed release"
+
+# Unlike an empty cli-version, latest installs even when snow is already on PATH.
+reset_state
+mkdir -p "$TEST_ROOT/preinstalled"
+printf '#!/bin/sh\necho "snow preinstalled"\n' > "$TEST_ROOT/preinstalled/snow"
+chmod +x "$TEST_ROOT/preinstalled/snow"
+CLI_VERSION=latest PATH="$TEST_ROOT/preinstalled:$PATH" run_plan
+grep -qx 'skip_install=false' "$TEST_ROOT/gh.out" || fail "latest: plan skipped the install because snow is on PATH"
+reset_state
+CLI_VERSION=latest run_plan
+CLI_VERSION=latest PATH="$TEST_ROOT/preinstalled:$PATH" run_install >/dev/null
+grep -q "ARGS version=${STABLE_VERSION}" "$INSTALLER_LOG" || fail "latest: did not install over a preinstalled snow"
+echo "PASS: latest installs even when snow is already on PATH"
+
+# latest keeps an explicit SNOWFLAKE_CLI_AUTO_UPGRADE, like an empty cli-version.
+reset_state
+SNOWFLAKE_CLI_AUTO_UPGRADE=true CLI_VERSION=latest run_install >/dev/null
+grep -q 'SNOWFLAKE_CLI_AUTO_UPGRADE' "$TEST_ROOT/gh.env" && fail "latest: overrode an explicit SNOWFLAKE_CLI_AUTO_UPGRADE"
+echo "PASS: latest respects an explicit SNOWFLAKE_CLI_AUTO_UPGRADE"
+
+# latest on Windows has no managed build and uses PyPI.
+reset_state
+PATH="$TEST_ROOT/winbin:$PATH" CLI_VERSION=latest run_install >/dev/null
+grep -q 'snowflake-cli$' "$FAKE_UV_LOG" || fail "latest: Windows did not install from PyPI ($(cat "$FAKE_UV_LOG"))"
+[ ! -s "$CURL_LOG" ] || fail "latest: Windows called the managed installer"
+echo "PASS: latest on Windows installs from PyPI"
+
+# --- PyPI installs ignore uv/pip settings ---
+reset_state
+UV_DEFAULT_INDEX=https://invalid.example/simple UV_INDEX_URL=https://invalid.example/simple \
+UV_EXTRA_INDEX_URL=https://invalid.example/simple UV_INSECURE_HOST=pypi.org \
+UV_PYTHON=/nonexistent/python PIP_INDEX_URL=https://invalid.example/simple \
+    CLI_VERSION=3.28.0 run_install >/dev/null
+[ ! -s "$FAKE_UV_ENV_LOG" ] || fail "pypi: uv/pip variables reached uv ($(cat "$FAKE_UV_ENV_LOG"))"
+grep -q -- '--no-config' "$FAKE_UV_LOG" || fail "pypi: uv config was not disabled"
+reset_state
+UV_INDEX_URL=https://invalid.example/simple PIP_INDEX_URL=https://invalid.example/simple \
+    run_install >/dev/null
+[ ! -s "$FAKE_UV_ENV_LOG" ] || fail "pypi: uv/pip variables reached uv on Windows latest"
+echo "PASS: PyPI installs ignore UV_* and PIP_* settings"
+
+# git-ref and artifact installs are not rewritten.
+reset_state
+UV_INDEX_URL=https://mirror.example/simple CUSTOM_GITHUB_REF=main run_install >/dev/null
+grep -q 'UV_INDEX_URL=https://mirror.example/simple' "$FAKE_UV_ENV_LOG" || fail "git ref: uv settings were stripped"
+echo "PASS: custom-github-ref installs keep the caller's uv settings"

@@ -8,11 +8,13 @@
 #   managed  Snowflake's managed standalone installer (install.sh). No Python
 #            or uv needed. Builds exist from Snowflake CLI 3.29.0, on Linux and
 #            macOS only.
-#   pypi     `uv tool install` from PyPI. Used for cli-version=latest, for pins
+#   pypi     `uv tool install` from PyPI. Used for pins
 #            below 3.29.0, for PyPI specifiers such as 3.16 or 3.16.*, and on
 #            every platform install.sh does not support (Windows).
 #
-# An empty cli-version is the current stable managed release.
+# An empty cli-version and cli-version=latest are both the current stable
+# managed release. They differ only in that an empty value reuses a snow that is
+# already on PATH, while latest always installs.
 # custom-github-ref and cli-artifact never use this helper.
 
 SNOWFLAKE_CLI_MANAGED_REPO_URL="https://sfc-repo.snowflakecomputing.com/snowflake-cli"
@@ -32,7 +34,7 @@ resolve_cli_install_source() {
             ;;
     esac
 
-    if [ -z "$version" ]; then
+    if [ -z "$version" ] || [ "$version" = latest ]; then
         echo managed
         return 0
     fi
