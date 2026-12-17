@@ -88,7 +88,12 @@ CLI_VERSION=latest GITHUB_OUTPUT="$PLAN_OUT" GITHUB_ENV="$PLAN_ENV" \
     bash "$REPO_ROOT/scripts/plan-snowflake-cli-install.sh" \
     || fail "plan: cli-version=latest should succeed"
 grep -qx 'skip_install=false' "$PLAN_OUT" || fail "plan: latest should not skip install"
-grep -qx 'skip_uv_setup=false' "$PLAN_OUT" || fail "plan: latest should not skip uv"
+# latest is the managed stable release on Linux and macOS (no uv), PyPI elsewhere.
+case "$(uname -s)" in
+    Linux | Darwin) expected_skip_uv=true ;;
+    *) expected_skip_uv=false ;;
+esac
+grep -qx "skip_uv_setup=${expected_skip_uv}" "$PLAN_OUT" || fail "plan: latest expected skip_uv_setup=${expected_skip_uv}"
 grep -q 'SNOWFLAKE_CLI_AIR_GAPPED=' "$PLAN_ENV" \
     && fail "plan: cli-version=latest exported SNOWFLAKE_CLI_AIR_GAPPED"
 echo "PASS: cli-version=latest still downloads"
@@ -131,11 +136,11 @@ grep -qx 'SNOWFLAKE_CLI_AIR_GAPPED=true' "$INSTALL_ENV" \
     || fail "install: preinstalled snow did not export SNOWFLAKE_CLI_AIR_GAPPED"
 echo "PASS: install script reuses snow already on PATH and exports air-gapped mode"
 
-# --- install: explicit latest reaches uv ---
+# --- install: a PyPI pin reaches uv (latest is the managed release now) ---
 rm -f "$TEST_ROOT/bin/snow"
 cat > "$TEST_ROOT/bin/uv" << 'EOF'
 #!/bin/sh
-printf '%s\n' "$*" >> "$UV_LOG"
+printf '%s\n' "$*" >> "$FAKE_UV_LOG"
 # Pretend the tool install dropped a snow binary.
 mkdir -p "$HOME/.local/bin"
 cat > "$HOME/.local/bin/snow" << 'EOS'
@@ -145,38 +150,38 @@ EOS
 chmod +x "$HOME/.local/bin/snow"
 EOF
 chmod +x "$TEST_ROOT/bin/uv"
-UV_LOG="$TEST_ROOT/uv-latest.log"
+FAKE_UV_LOG="$TEST_ROOT/uv-latest.log"
 INSTALL_ENV="$TEST_ROOT/install-latest.env"
 : > "$INSTALL_ENV"
 unset SNOWFLAKE_CLI_AIR_GAPPED SF_CICD_CLI_SOURCE || true
-CLI_VERSION=latest UV_LOG="$UV_LOG" GITHUB_ENV="$INSTALL_ENV" \
+CLI_VERSION=3.28.0 FAKE_UV_LOG="$FAKE_UV_LOG" GITHUB_ENV="$INSTALL_ENV" \
     bash "$REPO_ROOT/scripts/install-snowflake-cli.sh" \
-    || fail "install: latest should call uv"
-grep -q 'tool install --no-build --python 3.11 snowflake-cli' "$UV_LOG" \
-    || fail "install: latest did not call uv tool install --no-build"
+    || fail "install: a PyPI pin should call uv"
+grep -q 'tool install --no-cache --no-config --default-index https://pypi.org/simple --no-build --python 3.11 snowflake-cli==3.28.0' "$FAKE_UV_LOG" \
+    || fail "install: a PyPI pin did not call uv tool install --no-build"
 grep -qx 'SF_CICD_CLI_SOURCE=network' "$INSTALL_ENV" \
-    || fail "install: latest did not record a network install"
+    || fail "install: a PyPI pin did not record a network install"
 grep -q 'SNOWFLAKE_CLI_AIR_GAPPED=' "$INSTALL_ENV" \
-    && fail "install: latest exported SNOWFLAKE_CLI_AIR_GAPPED"
-echo "PASS: cli-version=latest installs from PyPI via uv"
+    && fail "install: a PyPI pin exported SNOWFLAKE_CLI_AIR_GAPPED"
+echo "PASS: a PyPI cli-version installs via uv"
 
 # --- install: local wheel is offline and uses the wheel's directory as find-links ---
 rm -f "$HOME/.local/bin/snow" "$TEST_ROOT/bin/snow"
 mkdir -p "$TEST_ROOT/wheels"
 printf 'not a real wheel' > "$TEST_ROOT/wheels/snowflake_cli-1.2.3-py3-none-any.whl"
-UV_LOG="$TEST_ROOT/uv-wheel.log"
+FAKE_UV_LOG="$TEST_ROOT/uv-wheel.log"
 INSTALL_ENV="$TEST_ROOT/install-wheel.env"
-: > "$UV_LOG"
+: > "$FAKE_UV_LOG"
 : > "$INSTALL_ENV"
 unset SNOWFLAKE_CLI_AIR_GAPPED SF_CICD_CLI_SOURCE || true
-CLI_ARTIFACT="$TEST_ROOT/wheels/snowflake_cli-1.2.3-py3-none-any.whl" UV_LOG="$UV_LOG" \
+CLI_ARTIFACT="$TEST_ROOT/wheels/snowflake_cli-1.2.3-py3-none-any.whl" FAKE_UV_LOG="$FAKE_UV_LOG" \
 GITHUB_ENV="$INSTALL_ENV" \
     bash "$REPO_ROOT/scripts/install-snowflake-cli.sh" \
     || fail "install: local wheel should succeed"
-grep -q -- '--offline' "$UV_LOG" || fail "install: wheel path was not offline"
-grep -q -- "--find-links ${TEST_ROOT}/wheels" "$UV_LOG" \
+grep -q -- '--offline' "$FAKE_UV_LOG" || fail "install: wheel path was not offline"
+grep -q -- "--find-links ${TEST_ROOT}/wheels" "$FAKE_UV_LOG" \
     || fail "install: wheel path did not pass the sibling directory as find-links"
-grep -q 'pypi' "$UV_LOG" && fail "install: wheel path mentioned pypi"
+grep -q 'pypi' "$FAKE_UV_LOG" && fail "install: wheel path mentioned pypi"
 grep -qx 'SNOWFLAKE_CLI_AIR_GAPPED=true' "$INSTALL_ENV" \
     || fail "install: wheel path did not export SNOWFLAKE_CLI_AIR_GAPPED"
 grep -q 'SF_CICD_CLI_SOURCE=network' "$INSTALL_ENV" \
@@ -203,7 +208,7 @@ printf '%s\n' "$*" > "$CURL_LOG"
 printf '%s' '{"value":"eyJhbGciOiJub25lIn0.eyJzdWIiOiJ0In0.sig"}'
 EOF
 chmod +x "$TEST_ROOT/bin/curl"
-# The install tests left a fake uv that writes UV_LOG. Drop it so it cannot
+# The install tests left a fake uv that writes FAKE_UV_LOG. Drop it so it cannot
 # interfere, and drop snow so we know the token path does not need it.
 rm -f "$TEST_ROOT/bin/uv" "$TEST_ROOT/bin/snow" "$HOME/.local/bin/snow"
 
