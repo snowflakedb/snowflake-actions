@@ -18,12 +18,20 @@ branding:
 inputs:
   cli-version:
     description: >-
-      Snowflake CLI version to install (e.g. 3.20.0). An omitted value is empty.
+      Snowflake CLI version to install (e.g. 3.34.0). An omitted value is empty.
       Empty reuses a snow already on PATH and does not download. That reuse
       exports SNOWFLAKE_CLI_AIR_GAPPED=true for later steps, unless the variable
       is already set or an earlier step installed the CLI from the network.
-      If snow is not on PATH, empty installs the latest release from PyPI.
-      The string latest always installs from PyPI.
+      If snow is not on PATH, empty installs the current stable release with
+      Snowflake's managed installer on Linux and macOS, and the latest release
+      from PyPI on Windows. A version from 3.29.0 uses the managed installer
+      on Linux and macOS. Earlier versions, PyPI specifiers such as 3.16 or
+      3.16.*, and all Windows installs use PyPI. The string latest always
+      installs the current stable release, even when snow is already on PATH
+      (managed installer on Linux and macOS, PyPI on Windows). The managed
+      installer turns CLI auto-upgrade off for the job and fails if the
+      installed version differs from the one requested. PyPI installs ignore
+      UV_* and PIP_* settings and resolve only from pypi.org.
     required: false
 
   default-config-file-path:
@@ -82,6 +90,8 @@ runs:
       run: bash $GITHUB_ACTION_PATH/../scripts/setup-environment.sh
 
     # See the root action.yml for why `python-version` is intentionally omitted.
+    # The Snowflake-managed installer (Linux and macOS, empty cli-version or a
+    # pin from 3.29.0) needs no uv, so the plan step skips setup-uv for it.
     # Keep the pinned setup-uv SHA in sync with the root action.yml.
     # setup-uv downloads uv from GitHub Releases, so air-gapped runs skip it
     # when snow is already on PATH or cli-artifact is set.
