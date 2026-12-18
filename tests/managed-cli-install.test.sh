@@ -248,7 +248,8 @@ grep -q "ARGS version=${STABLE_VERSION}" "$INSTALLER_LOG" || fail "ensure: did n
 echo "PASS: ensure-snowflake-cli reuses a managed install or installs the stable managed release"
 
 # --- cli-version validation ---
-for bad in '3.16.0; echo pwned' '$(id)' 'v3.16.0' '3..0' '3.16.0 ' '--index-url=x' '3'; do
+for bad in '3.16.0; echo pwned' '$(id)' 'v3.16.0' '3..0' '3.16.0 ' '--index-url=x' '3' \
+    $'3.16.*\nmalicious' $'3.29.0\nmalicious' $'malicious\n3.29.0' $'3.29.0\n' $'3.16.*\r'; do
     reset_state
     set +e
     CLI_VERSION="$bad" run_plan >"$TEST_ROOT/bad.out" 2>&1
@@ -259,6 +260,8 @@ for bad in '3.16.0; echo pwned' '$(id)' 'v3.16.0' '3..0' '3.16.0 ' '--index-url=
     [ "$plan_rc" -ne 0 ] || fail "validate: plan accepted cli-version='${bad}'"
     [ "$install_rc" -ne 0 ] || fail "validate: install accepted cli-version='${bad}'"
     grep -q 'Invalid cli-version' "$TEST_ROOT/bad.out" || fail "validate: no clear error for cli-version='${bad}'"
+    # A multi-line value must not be able to start a second workflow command.
+    [ "$(grep -c '' "$TEST_ROOT/bad.out")" -le 2 ] || fail "validate: error output for '${bad}' spans extra lines"
     [ ! -s "$CURL_LOG" ] && [ ! -s "$FAKE_UV_LOG" ] || fail "validate: cli-version='${bad}' reached an installer"
 done
 for good in '' latest 3.34.0 3.34.0rc1 3.34.0-rc1 3.34.0-rc.1 3.34.0.post1 3.34.0a1.dev2 3.34.0.1 3.16 '3.16.*'; do
@@ -277,7 +280,8 @@ done
 echo "PASS: malformed cli-version is rejected quickly"
 
 # --- stable_version.txt must be an exact version ---
-for raw in '<html>Not Found</html>' '3.35.*' '3.35' 'latest' '3.35.0 3.36.0'; do
+for raw in '<html>Not Found</html>' '3.35.*' '3.35' 'latest' '3.35.0 3.36.0' \
+    $'3.35.0\n-rc1' '3.35. 0' $'3.35.0\nmalicious' $'3.35.0\n::error::injected'; do
     reset_state
     set +e
     FAKE_STABLE="$raw" run_install >"$TEST_ROOT/stable.out" 2>&1
@@ -287,6 +291,7 @@ for raw in '<html>Not Found</html>' '3.35.*' '3.35' 'latest' '3.35.0 3.36.0'; do
     grep -q 'did not return a valid Snowflake CLI version' "$TEST_ROOT/stable.out" \
         || fail "stable: no clear error for '${raw}' ($(cat "$TEST_ROOT/stable.out"))"
     [ ! -s "$INSTALLER_LOG" ] || fail "stable: ran install.sh for stable_version.txt='${raw}'"
+    [ "$(grep -c '^::error::' "$TEST_ROOT/stable.out")" -eq 1 ] || fail "stable: output for '${raw}' injected extra workflow commands"
 done
 echo "PASS: a malformed stable_version.txt fails before install.sh runs"
 
@@ -343,8 +348,10 @@ UV_PYTHON=/nonexistent/python PIP_INDEX_URL=https://invalid.example/simple \
 [ ! -s "$FAKE_UV_ENV_LOG" ] || fail "pypi: uv/pip variables reached uv ($(cat "$FAKE_UV_ENV_LOG"))"
 grep -q -- '--no-config' "$FAKE_UV_LOG" || fail "pypi: uv config was not disabled"
 reset_state
+PATH="$TEST_ROOT/winbin:$PATH" \
 UV_INDEX_URL=https://invalid.example/simple PIP_INDEX_URL=https://invalid.example/simple \
     run_install >/dev/null
+grep -q 'snowflake-cli$' "$FAKE_UV_LOG" || fail "pypi: Windows unpinned install did not call uv"
 [ ! -s "$FAKE_UV_ENV_LOG" ] || fail "pypi: uv/pip variables reached uv on Windows latest"
 echo "PASS: PyPI installs ignore UV_* and PIP_* settings"
 

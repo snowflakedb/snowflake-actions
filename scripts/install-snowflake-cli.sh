@@ -122,8 +122,10 @@ install_managed_cli() {
     done
 
     # Installer and resolver override variables must not redirect the install
-    # (a different repo or signing key would bypass the signature check), nor
-    # leak into later `snow` steps.
+    # (a different repo or signing key would bypass the signature check). This
+    # clears them for the rest of this step only, which covers install.sh and the
+    # final `snow --version`. It cannot remove job-level `env:` values from later
+    # workflow steps.
     unset SNOWFLAKE_CLI_MANAGED_REPO \
         SNOWFLAKE_CLI_MANAGED_MANIFEST_PUBKEY_FILE \
         SNOWFLAKE_CLI_VERSION \
@@ -131,9 +133,13 @@ install_managed_cli() {
         CURL_HOME
 
     if [ -z "$requested" ]; then
-        version="$(curl -q -fsSL "${repo}/stable_version.txt" | tr -d '[:space:]')"
+        version="$(curl -q -fsSL "${repo}/stable_version.txt")"
+        # Trim only leading and trailing whitespace. Stripping it everywhere
+        # would turn a corrupted body such as "3.35. 0" into a valid version.
+        version="${version#"${version%%[![:space:]]*}"}"
+        version="${version%"${version##*[![:space:]]}"}"
         if ! is_exact_cli_version "$version"; then
-            echo "::error::${repo}/stable_version.txt did not return a valid Snowflake CLI version: '${version:0:80}'"
+            echo "::error::${repo}/stable_version.txt did not return a valid Snowflake CLI version: '$(printf '%s' "${version:0:80}" | tr '\r\n' '  ')'"
             exit 1
         fi
     else

@@ -21,6 +21,23 @@ SNOWFLAKE_CLI_MANAGED_REPO_URL="https://sfc-repo.snowflakecomputing.com/snowflak
 SNOWFLAKE_CLI_MANAGED_HOME_DIR="${HOME}/.local/share/snowflake-cli"
 SNOWFLAKE_CLI_MANAGED_BIN_DIR="${SNOWFLAKE_CLI_MANAGED_HOME_DIR}/bin"
 
+# Patterns are matched against the whole string with bash's [[ =~ ]] (no
+# REG_NEWLINE), so ^ and $ anchor the string, not each line. grep would accept a
+# multi-line value as soon as any one line matched.
+#
+# An exact version such as 3.35.0 or 3.35.0-rc1.
+SNOWFLAKE_CLI_EXACT_VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+)?$'
+# An exact version (3.34.0, 3.34.0rc1, 3.34.0-rc1) or a PyPI wildcard (3.16.*).
+# The suffix is an optional leading identifier followed by strictly delimited
+# segments, so the pattern cannot backtrack exponentially.
+SNOWFLAKE_CLI_VERSION_INPUT_RE='^([0-9]+(\.[0-9]+)*\.\*|[0-9]+(\.[0-9]+)+([A-Za-z][A-Za-z0-9]*)?([.-][A-Za-z0-9]+)*)$'
+
+# is_exact_cli_version <value>  -> succeeds for 3.35.0 or 3.35.0-rc1.
+# Used to check what stable_version.txt returned.
+is_exact_cli_version() {
+    [[ "${1:-}" =~ $SNOWFLAKE_CLI_EXACT_VERSION_RE ]]
+}
+
 # resolve_cli_install_source <cli-version>  -> prints "managed" or "pypi"
 resolve_cli_install_source() {
     local version="${1:-}"
@@ -39,9 +56,10 @@ resolve_cli_install_source() {
         return 0
     fi
 
-    if printf '%s' "$version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+)?$'; then
-        major="$(printf '%s' "$version" | cut -d. -f1)"
-        minor="$(printf '%s' "$version" | cut -d. -f2)"
+    if is_exact_cli_version "$version"; then
+        major="${version%%.*}"
+        minor="${version#*.}"
+        minor="${minor%%.*}"
         if [ "$major" -gt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -ge 29 ]; }; then
             echo managed
             return 0
@@ -54,23 +72,20 @@ resolve_cli_install_source() {
 # validate_cli_version <cli-version>
 #
 # Accepts empty, "latest", an exact version (3.34.0, 3.34.0rc1, 3.34.0-rc1), or
-# a PyPI wildcard (3.16.*). Anything else is rejected before it reaches an
-# installer. The suffix is an optional leading identifier followed by strictly
-# delimited segments, so the pattern cannot backtrack exponentially.
+# a PyPI wildcard (3.16.*). Anything else, including a multi-line value, is
+# rejected before it reaches an installer.
 validate_cli_version() {
     local version="${1:-}"
     if [ -z "$version" ] || [ "$version" = latest ]; then
         return 0
     fi
-    if printf '%s' "$version" | grep -qxE '[0-9]+(\.[0-9]+)*\.\*|[0-9]+(\.[0-9]+)+([A-Za-z][A-Za-z0-9]*)?([.-][A-Za-z0-9]+)*'; then
+    if [[ "$version" =~ $SNOWFLAKE_CLI_VERSION_INPUT_RE ]]; then
         return 0
     fi
-    echo "::error::Invalid cli-version '${version}'. Use an exact version such as 3.34.0, a PyPI wildcard such as 3.16.*, or 'latest'."
+    # Newlines are flattened so a multi-line value cannot start another
+    # workflow command.
+    local flat
+    flat="$(printf '%s' "$version" | tr '\r\n' '  ')"
+    echo "::error::Invalid cli-version '${flat}'. Use an exact version such as 3.34.0, a PyPI wildcard such as 3.16.*, or 'latest'."
     return 1
-}
-
-# is_exact_cli_version <value>  -> succeeds for 3.35.0 or 3.35.0-rc1.
-# Used to check what stable_version.txt returned.
-is_exact_cli_version() {
-    printf '%s' "${1:-}" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+)?'
 }

@@ -71,6 +71,19 @@ On Linux and macOS, an empty `cli-version` (when `snow` is not already on `PATH`
 - **PyPI installs ignore `uv` and `pip` settings.** The PyPI fallback removes `UV_*` and `PIP_*` variables from `uv`'s environment and runs it with `--no-config --no-cache` and an explicit `https://pypi.org/simple` index, so the `snowflake-cli` package always resolves from `pypi.org`. A package mirror, extra index, or `uv.toml` set in the job does not apply to this install. The `custom-github-ref` and `cli-artifact` installs are not affected. To use a mirror, preinstall `snow` and leave `cli-version` empty, or use `cli-artifact`.
 - **The stable version is checked.** With an empty `cli-version`, the job fails if `stable_version.txt` does not return an exact version.
 
+## Migrating from v3
+
+The Snowflake-managed install changes how `snow` is installed, so it ships in the next major release (v4). `@v3` keeps the old `uv`/PyPI behavior. Before you move to `@v4`, check the following.
+
+- **New network host.** Managed installs download from `sfc-repo.snowflakecomputing.com`. Allow it in your egress rules and proxy allowlists. PyPI (`pypi.org`) is still needed for pins below `3.29.0`, PyPI wildcards, and Windows.
+- **New install path.** On Linux and macOS, `snow` now lives in `~/.local/share/snowflake-cli/bin` instead of `~/.local/bin`. Use `snow` from `PATH`, which the action sets for later steps, instead of a hard-coded path. The runner needs `curl`, `openssl`, and `tar`.
+- **`latest` and empty `cli-version`.** `latest` now installs the current stable managed release on Linux and macOS, and still installs from PyPI on Windows. It still installs when `snow` is already on `PATH`. An empty `cli-version` also installs the managed release when `snow` is not on `PATH`, and still reuses an existing `snow` when it is. To get the old PyPI install of the newest release on Linux or macOS, pin the version to one below `3.29.0`.
+- **Auto-upgrade is off.** `SNOWFLAKE_CLI_AUTO_UPGRADE=false` is set for the job. A pinned `cli-version` always keeps it off.
+- **PyPI mirrors and `uv` settings no longer apply.** PyPI installs ignore `UV_*` and `PIP_*` variables and `uv` config, and resolve only from `pypi.org`. If you need a package mirror or private index:
+  - Preinstall `snow` on the runner and leave `cli-version`, `custom-github-ref`, and `cli-artifact` empty. The action reuses it and does not download anything.
+  - Or set `cli-artifact` to a wheel, sdist, or directory of wheels that you fetched from your mirror. `uv` and `python3` must already be on the runner. See [Air-gapped runners and AWS ISO](#air-gapped-runners-and-aws-iso).
+- **Stricter `cli-version`.** The value must be empty, `latest`, an exact version such as `3.34.0`, or a PyPI wildcard such as `3.16.*`. Other values, including ones with surrounding whitespace or a trailing newline, fail before an installer runs.
+
 ## Air-gapped runners and AWS ISO
 
 GitHub-hosted runners are unchanged: the action installs the CLI with Snowflake's managed installer or, where listed above, with `uv` from PyPI. A runner needs a route to `sfc-repo.snowflakecomputing.com` for the managed install.
